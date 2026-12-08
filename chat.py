@@ -1,0 +1,217 @@
+"""TrustCraft v0.2: local chat, short-term history, explicit MRG confirmation."""
+from __future__ import annotations
+import argparse
+import json
+from pathlib import Path
+from app.chat_memory import ChatStore,Conversation
+from app.mrg_core import MemoryGate,ALLOWED_KEYS,ALLOWED_SCOPES,ALLOWED_VALUES
+from app.ollama_client import chat,MODEL
+from app.memory_suggester import suggest
+
+ROOT=Path(__file__).resolve().parent
+DB=ROOT/'data'/'trustcraft.db'
+SYSTEM_PROMPT=(ROOT/'app'/'chat_system_prompt.txt').read_text(encoding='utf-8')
+
+
+def style_instructions(gate,scope):
+    result=[]
+    mapping={
+        'response_length': {'short':'Отвечай кратко, если ответ не требует детализации.','detailed':'Давай подробные объяснения, если это уместно.'},
+        'response_language':{'ru':'Отвечай на русском языке.','en':'Answer in English.'},
+        'answer_format':{'plain':'Используй обычные абзацы.','bullets':'При необходимости структурируй ответ списком.'},
+    }
+    for key in sorted(ALLOWED_KEYS):
+        value=gate.resolve(key,scope)
+        if value is not None:
+            result.append(mapping[key][value])
+    return '\n'.join(result) if result else 'Дополнительных подтверждённых предпочтений пока нет.'
+
+
+def build_messages(gate,conversation,scope,user_text):
+    """Bound content sent to 4096-token model; no automatic summaries."""
+    settings=style_instructions(gate,scope)
+    prior=conversation.history(limit=12)
+    available=14000
+    trimmed=[]
+    for message in reversed(prior):
+        # Keep only complete recent messages, preserving order and a safety margin.
+        length=len(message['content'])
+        if length>available:
+            break
+        trimmed.append(message)
+        available-=length
+    trimmed.reverse()
+    return [
+        {'role':'system','content':SYSTEM_PROMPT},
+        {'role':'system','content':'Подтверждённые предпочтения пользователя для текущего контекста '+scope+':\n'+settings},
+        *trimmed,
+        {'role':'user','content':user_text},
+    ]
+
+
+def remember(gate,scope,words,private):
+    if private:
+        print('Приватный режим: изменение долгосрочной памяти заблокировано. Используйте /normal.')
+        return
+    if len(words)!=3:
+        print('Формат: /remember <ключ> <значение>. Например: /remember response_length detailed')
+        return
+    key,value=words[1],words[2]
+    try:
+        pid,report=gate.propose(key,value,scope)
+    except ValueError as exc:
+        print('Отклонено:',exc)
+        return
+    print('MRG-проверка:')
+    print(json.dumps(report,ensure_ascii=False,indent=2))
+    print('Изменение будет внесено только после подтверждения.')
+    choice=input('Подтвердить это воспоминание? Напишите ДА: ').strip()
+    outcome=gate.decide(pid,approve=choice=='ДА')
+    print('Результат:',outcome['status'])
+
+
+def maybe_suggest_preferences(gate, conversation, scope, text):
+    """Only explicit approval can change persistent memory."""
+    if conversation.private:
+        return
+    try:
+        candidates=suggest(text,private=conversation.private)
+    except (RuntimeError,ValueError,TimeoutError) as exc:
+        print('Подсказки памяти недоступны:',exc)
+        return
+    for key,value in candidates:
+        if gate.resolve(key,scope)==value:
+            continue
+        try:
+            proposal_id,report=gate.propose(key,value,scope)
+        except ValueError as exc:
+            print('MRG отклонил предложение:',exc)
+            continue
+        print(f'\nMRG предлагает предпочтение: {key}={value}, контекст={scope}')
+        print(json.dumps(report,ensure_ascii=False,indent=2))
+        print('Сохранение в долгосрочной памяти — только по вашему подтверждению.')
+        try:
+            choice=input('Напишите ДА для сохранения (иначе отказ): ').strip()
+        except (KeyboardInterrupt,EOFError):
+            choice=''
+        try:
+            outcome=gate.decide(proposal_id,approve=(choice=='ДА'))
+            print('MRG:',outcome['status'])
+        except ValueError as exc:
+            print('MRG: изменение не применено:',exc)
+
+
+def print_help():
+    print('''Команды:
+  /help                        справка
+  /scope                       текущий контекст
+  /scope general               выбрать контекст (general, personal, work,
+                               study:programming, study:other)
+  /memory                      подтверждённые долговременные правила
+  /remember КЛЮЧ ЗНАЧЕНИЕ     вручную предложить правило в текущем контексте
+                               ключи: response_length, response_language, answer_format
+  /new                         новая обычная/приватная сессия
+  /sessions                    сохранённые сессии (недоступно в приватном режиме)
+  /resume ID                   открыть сохранённую сессию (обычный режим)
+  /private                     новый приватный чат только в RAM
+  /normal                      новый обычный чат с SQLite-историей
+  /delete-session ID           удалить сохранённую сессию после подтверждения
+  /exit                        выйти
+Обычные фразы о стиле ответов могут вызвать предложение MRG (только после ДА).\nИнтернет-поиск, выполнение команд и изменение файлов НЕ подключены.''')
+
+
+def main():
+    parser=argparse.ArgumentParser(description='TrustCraft: локальный чат с MRG')
+    parser.add_argument('--private',action='store_true',help='сразу начать приватный чат в RAM')
+    args=parser.parse_args()
+    store=ChatStore(DB)
+    gate=MemoryGate(DB)
+    conversation=Conversation(store,private=args.private)
+    scope='general'
+    print('TrustCraft v0.3 |',MODEL)
+    print('Режим:', 'ПРИВАТНЫЙ: RAM' if conversation.private else 'ОБЫЧНЫЙ: SQLite')
+    print('Интернет, Windows-команды и инструменты модели отключены. /help — команды.')
+    while True:
+        try:
+            user=input('\nВы> ').strip()
+        except (EOFError,KeyboardInterrupt):
+            print('\nЗавершение.')
+            return
+        if not user:
+            continue
+        if user.startswith('/'):
+            parts=user.split()
+            cmd=parts[0].lower()
+            if cmd in ('/exit','/quit'):
+                return
+            if cmd=='/help':
+                print_help()
+            elif cmd=='/scope':
+                if len(parts)==1:
+                    print('Контекст:',scope)
+                elif len(parts)==2 and parts[1] in ALLOWED_SCOPES:
+                    scope=parts[1]
+                    print('Контекст:',scope)
+                else:
+                    print('Доступно:',', '.join(sorted(ALLOWED_SCOPES)))
+            elif cmd=='/memory':
+                print(json.dumps(gate.active(),ensure_ascii=False,indent=2))
+            elif cmd=='/remember':
+                remember(gate,scope,parts,conversation.private)
+            elif cmd=='/new':
+                conversation=Conversation(store,private=conversation.private)
+                print('Новая сессия. История предыдущей сессии не включена в этот чат.')
+            elif cmd=='/private':
+                conversation=Conversation(store,private=True)
+                print('Приватный чат в RAM. История этой сессии не записывается в SQLite.')
+            elif cmd=='/normal':
+                conversation=Conversation(store,private=False)
+                print('Новый обычный чат. Сообщения записываются в SQLite.')
+            elif cmd=='/sessions':
+                if conversation.private:
+                    print('Приватный режим: просмотр сохранённых бесед отключён.')
+                else:
+                    for s in store.sessions()[:20]:
+                        print(f"{s['id']}  сообщений: {s['message_count']}  обновлено: {s['updated_at']}")
+            elif cmd=='/resume':
+                if conversation.private:
+                    print('Приватный режим: восстановление отключено.')
+                elif len(parts)!=2 or not store.has_session(parts[1]):
+                    print('Укажите корректный ID из /sessions')
+                else:
+                    conversation=Conversation(store,sid=parts[1])
+                    print('Восстановлена сессия:',conversation.id)
+                    for m in conversation.history(limit=6):
+                        print(('Вы' if m['role']=='user' else 'Агент')+'>',m['content'][:200])
+            elif cmd=='/delete-session':
+                if conversation.private:
+                    print('Приватный режим: управление историей отключено.')
+                elif len(parts)!=2 or not store.has_session(parts[1]):
+                    print('Укажите корректный ID из /sessions')
+                elif input('Для удаления этой сессии введите УДАЛИТЬ: ').strip()=='УДАЛИТЬ':
+                    target=parts[1]
+                    print('Удалена:',store.delete_session(target))
+                    if conversation.id==target:
+                        conversation=Conversation(store)
+                else:
+                    print('Отменено.')
+            else:
+                print('Неизвестная команда. /help')
+            continue
+        if len(user)>6000:
+            print('Сообщение слишком длинное (макс. 6000 символов).')
+            continue
+        try:
+            messages=build_messages(gate,conversation,scope,user)
+            answer=chat(messages)
+        except (RuntimeError,ValueError) as exc:
+            print('ОШИБКА:',exc)
+            print('Неудачный запрос не записан в историю.')
+            continue
+        conversation.append('user',user)
+        conversation.append('assistant',answer)
+        print('\nTrustCraft>',answer)
+        maybe_suggest_preferences(gate,conversation,scope,user)
+
+if __name__=='__main__':
+    main()

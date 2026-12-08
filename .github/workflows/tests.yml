@@ -1,0 +1,23 @@
+name: Tests
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  unittest:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - name: Application tests
+        run: python -m unittest discover -s tests -p "test_*.py" -v
+      - name: Benchmark tests
+        run: python -m unittest discover -s benchmark -p "test_compare_v2.py" -v
