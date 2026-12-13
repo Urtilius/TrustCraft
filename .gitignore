@@ -3,6 +3,7 @@
 !/.gitignore
 !/.gitattributes
 !/README.md
+!/requirements.txt
 !/CHANGELOG.md
 !/LICENSE
 !/chat.py
@@ -15,11 +16,14 @@
 !/app/ollama_client.py
 !/app/memory_suggester.py
 !/app/chat_system_prompt.txt
+!/app/web_search.py
 !/tests/
 /tests/*
 !/tests/test_mrg_core.py
 !/tests/test_chat_v02.py
 !/tests/test_memory_suggester_v03.py
+!/tests/test_web_search_v04.py
+!/tests/test_hybrid_search_v04.py
 !/benchmark/
 /benchmark/*
 !/benchmark/compare.py
@@ -30,6 +34,7 @@
 !/docs/architecture.md
 !/docs/mrg.md
 !/docs/benchmark.md
+!/docs/web_search.md
 !/.github/
 /.github/*
 !/.github/workflows/
