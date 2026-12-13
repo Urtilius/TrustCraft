@@ -1,4 +1,4 @@
-"""TrustCraft v0.2: local chat, short-term history, explicit MRG confirmation."""
+"""TrustCraft v0.4: local chat, MRG and explicitly approved web search."""
 from __future__ import annotations
 import argparse
 import json
@@ -7,6 +7,7 @@ from app.chat_memory import ChatStore,Conversation
 from app.mrg_core import MemoryGate,ALLOWED_KEYS,ALLOWED_SCOPES,ALLOWED_VALUES
 from app.ollama_client import chat,MODEL
 from app.memory_suggester import suggest
+from app.web_search import DDGSSearch, run_search
 
 ROOT=Path(__file__).resolve().parent
 DB=ROOT/'data'/'trustcraft.db'
@@ -116,8 +117,11 @@ def print_help():
   /private                     новый приватный чат только в RAM
   /normal                      новый обычный чат с SQLite-историей
   /delete-session ID           удалить сохранённую сессию после подтверждения
+  /search ЗАПРОС               поиск DDGS / Yahoo с подтверждением (без записи в историю)
+  /search-wiki ЗАПРОС          поиск через MediaWiki API с подтверждением
+  /search-science ЗАПРОС       поиск препринтов arXiv с подтверждением
   /exit                        выйти
-Обычные фразы о стиле ответов могут вызвать предложение MRG (только после ДА).\nИнтернет-поиск, выполнение команд и изменение файлов НЕ подключены.''')
+Обычные фразы о стиле ответов могут вызвать предложение MRG (только после ДА).\nПоиск доступен только по /search, /search-wiki и /search-science. Выполнение команд и изменение файлов моделью отключены.''')
 
 
 def main():
@@ -128,9 +132,10 @@ def main():
     gate=MemoryGate(DB)
     conversation=Conversation(store,private=args.private)
     scope='general'
-    print('TrustCraft v0.3 |',MODEL)
+    search_client=DDGSSearch()
+    print('TrustCraft v0.4 (hybrid search) |',MODEL)
     print('Режим:', 'ПРИВАТНЫЙ: RAM' if conversation.private else 'ОБЫЧНЫЙ: SQLite')
-    print('Интернет, Windows-команды и инструменты модели отключены. /help — команды.')
+    print('Веб-поиск: /search с подтверждением. Windows-команды и инструменты модели отключены. /help — команды.')
     while True:
         try:
             user=input('\nВы> ').strip()
@@ -146,6 +151,10 @@ def main():
                 return
             if cmd=='/help':
                 print_help()
+            elif cmd in ('/search', '/search-wiki', '/search-science'):
+                query=user[len(parts[0]):].strip()
+                run_search(query, private=conversation.private, client=search_client, answer_fn=chat,
+                           backend={'/search':'yahoo', '/search-wiki':'wikipedia', '/search-science':'arxiv'}[cmd])
             elif cmd=='/scope':
                 if len(parts)==1:
                     print('Контекст:',scope)

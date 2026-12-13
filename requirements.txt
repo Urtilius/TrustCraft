@@ -1,0 +1,2 @@
+# Optional web search dependency; core chat does not require it.
+ddgs==9.16.1
