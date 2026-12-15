@@ -17,6 +17,8 @@
 !/app/memory_suggester.py
 !/app/chat_system_prompt.txt
 !/app/web_search.py
+!/app/record_memory.py
+!/app/record_commands.py
 !/tests/
 /tests/*
 !/tests/test_mrg_core.py
@@ -24,6 +26,7 @@
 !/tests/test_memory_suggester_v03.py
 !/tests/test_web_search_v04.py
 !/tests/test_hybrid_search_v04.py
+!/tests/test_record_memory_v05.py
 !/benchmark/
 /benchmark/*
 !/benchmark/compare.py
@@ -35,6 +38,7 @@
 !/docs/mrg.md
 !/docs/benchmark.md
 !/docs/web_search.md
+!/docs/record_memory.md
 !/.github/
 /.github/*
 !/.github/workflows/
