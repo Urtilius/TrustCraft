@@ -1,0 +1,42 @@
+"""Explicit CLI control; model and search results never dispatch these commands."""
+import json
+
+COMMANDS = {'/fact','/plan','/plan-status','/records','/record-history','/record-restore','/record-archive'}
+
+
+def run_record_command(gate, scope, user, private, *, input_fn=None, output=print):
+    if private:
+        output('Приватный режим: просмотр и изменение фактов и планов отключены.')
+        return
+    if input_fn is None:
+        input_fn = input
+    parts = user.split()
+    cmd = parts[0].lower()
+    try:
+        if cmd == '/records' and len(parts)==1:
+            output(json.dumps(gate.records(scope),ensure_ascii=False,indent=2))
+            return
+        if cmd == '/record-history' and len(parts)==3:
+            output(json.dumps(gate.history(parts[1],parts[2],scope),ensure_ascii=False,indent=2))
+            return
+        if cmd == '/fact' and len(parts)>=3:
+            token, report = gate.propose('fact',parts[1],scope,user.split(maxsplit=2)[2])
+        elif cmd == '/plan' and len(parts)>=4:
+            token, report = gate.propose('plan',parts[1],scope,user.split(maxsplit=3)[3],due=None if parts[2]=='none' else parts[2])
+        elif cmd == '/plan-status' and len(parts)==3:
+            token, report = gate.propose('plan',parts[1],scope,operation='status',status=parts[2])
+        elif cmd == '/record-archive' and len(parts)==3:
+            token, report = gate.propose(parts[1],parts[2],scope,operation='archive')
+        elif cmd == '/record-restore' and len(parts)==4:
+            token, report = gate.propose(parts[1],parts[2],scope,operation='restore',version=int(parts[3]))
+        else:
+            raise ValueError('Неверный формат команды. /help')
+        output('MRG: предварительная проверка факта/плана:')
+        output(json.dumps(report,ensure_ascii=False,indent=2))
+        try:
+            choice = input_fn('Для применения изменения напишите ДА (иначе отказ): ').strip()
+        except (EOFError,KeyboardInterrupt):
+            choice = ''
+        output('MRG: '+json.dumps(gate.decide(token,choice=='ДА'),ensure_ascii=False))
+    except ValueError as exc:
+        output('MRG: изменение не применено: '+str(exc))
