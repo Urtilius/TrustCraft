@@ -1,4 +1,4 @@
-"""TrustCraft v0.5: local chat, MRG records and approved web search."""
+"""TrustCraft v0.6: local chat, MRG records and approved web search."""
 from __future__ import annotations
 import argparse
 import json
@@ -9,6 +9,8 @@ from app.ollama_client import chat,MODEL
 from app.memory_suggester import suggest
 from app.web_search import DDGSSearch, run_search
 from app.record_memory import RecordGate
+from app.plan_lookup import status_reply
+from app.record_retrieval import RecordRetrieval
 from app.record_commands import COMMANDS, run_record_command
 
 ROOT=Path(__file__).resolve().parent
@@ -43,6 +45,10 @@ def build_messages(gate,conversation,scope,user_text,record_gate=None):
                 'Учитывай только релевантные факты, не утверждай, что они независимо проверены. '
                 'Статус и срок плана не означают, что событие состоялось. '
                 'Не считай отменённые или завершённые планы действующими.\n'+json.dumps(records,ensure_ascii=False)}]
+    if conversation.private:
+        record_messages=[{'role':'system','content':
+            'Приватный режим. Сохранённые факты и планы недоступны. '
+            'Не утверждай, что проверил записи или что они отсутствуют.'}]
     available=max(0,14000-sum(len(m['content']) for m in record_messages))
     trimmed=[]
     for message in reversed(prior):
@@ -125,7 +131,11 @@ def print_help():
                                ключи: response_length, response_language, answer_format
   /fact KEY ТЕКСТ              предложить факт (текущий контекст)
   /plan KEY YYYY-MM-DD ТЕКСТ    предложить план; вместо даты допустимо none
-  /plan-status KEY STATUS      planned / done / cancelled (точный контекст)
+  /plan-show KEY               посмотреть план и статус без изменения данных
+  /plan-status KEY STATUS      изменить статус на planned / done / cancelled
+  /retrieval [lexical|hybrid|guarded]  режим подбора записей
+                               guarded проверяет уместность через Qwen
+  /recall ТЕКСТ                показать ключи и оценки без записи в историю
   /records                     эффективные факты и планы текущего контекста
   /record-history fact|plan KEY история в точном контексте
   /record-restore fact|plan KEY VERSION восстановить версию через MRG
@@ -143,6 +153,15 @@ def print_help():
 Обычные фразы о стиле ответов могут вызвать предложение MRG (только после ДА).\nПоиск доступен только по /search, /search-wiki и /search-science. Выполнение команд и изменение файлов моделью отключены.''')
 
 
+def confirm_lookup():
+    try:
+        return input('U — неясно, нужны ли личные данные. Разрешить подбор фактов '
+                     'и планов на один запрос? Введите ДА для согласия: ').strip() == 'ДА'
+    except (EOFError, KeyboardInterrupt):
+        print('Подбор отменён.')
+        return False
+
+
 def main():
     parser=argparse.ArgumentParser(description='TrustCraft: локальный чат с MRG')
     parser.add_argument('--private',action='store_true',help='сразу начать приватный чат в RAM')
@@ -150,10 +169,11 @@ def main():
     store=ChatStore(DB)
     gate=MemoryGate(DB)
     record_gate=RecordGate(gate)
+    retrieval=RecordRetrieval(record_gate,confirm=confirm_lookup)
     conversation=Conversation(store,private=args.private)
     scope='general'
     search_client=DDGSSearch()
-    print('TrustCraft v0.5 (facts & plans) |',MODEL)
+    print('TrustCraft v0.6 (local memory search) |',MODEL)
     print('Режим:', 'ПРИВАТНЫЙ: RAM' if conversation.private else 'ОБЫЧНЫЙ: SQLite')
     print('Веб-поиск: /search с подтверждением. Windows-команды и инструменты модели отключены. /help — команды.')
     while True:
@@ -175,12 +195,17 @@ def main():
                 query=user[len(parts[0]):].strip()
                 run_search(query, private=conversation.private, client=search_client, answer_fn=chat,
                            backend={'/search':'yahoo', '/search-wiki':'wikipedia', '/search-science':'arxiv'}[cmd])
+            elif cmd in ('/retrieval', '/recall'):
+                retrieval.command(scope,user,conversation.private)
             elif cmd in COMMANDS:
                 run_record_command(record_gate,scope,user,conversation.private)
+                if cmd not in ('/records','/record-history','/plan-show'):
+                    retrieval.clear()
             elif cmd=='/scope':
                 if len(parts)==1:
                     print('Контекст:',scope)
                 elif len(parts)==2 and parts[1] in ALLOWED_SCOPES:
+                    retrieval.clear()
                     scope=parts[1]
                     print('Контекст:',scope)
                 else:
@@ -193,6 +218,10 @@ def main():
                 conversation=Conversation(store,private=conversation.private)
                 print('Новая сессия. История предыдущей сессии не включена в этот чат.')
             elif cmd=='/private':
+                if retrieval.mode == 'guarded':
+                    retrieval.clear()
+                else:
+                    retrieval.configure('lexical')
                 conversation=Conversation(store,private=True)
                 print('Приватный чат в RAM. История этой сессии не записывается в SQLite.')
             elif cmd=='/normal':
@@ -233,8 +262,11 @@ def main():
             print('Сообщение слишком длинное (макс. 6000 символов).')
             continue
         try:
-            messages=build_messages(gate,conversation,scope,user,record_gate)
-            answer=chat(messages)
+            answer=status_reply(retrieval,scope,user,conversation.private)
+            local_status=answer is not None
+            if not local_status:
+                messages=build_messages(gate,conversation,scope,user,retrieval)
+                answer=chat(messages)
         except (RuntimeError,ValueError) as exc:
             print('ОШИБКА:',exc)
             print('Неудачный запрос не записан в историю.')
@@ -242,7 +274,8 @@ def main():
         conversation.append('user',user)
         conversation.append('assistant',answer)
         print('\nTrustCraft>',answer)
-        maybe_suggest_preferences(gate,conversation,scope,user)
+        if not local_status:
+            maybe_suggest_preferences(gate,conversation,scope,user)
 
 if __name__=='__main__':
     main()

@@ -1,7 +1,9 @@
 """Explicit CLI control; model and search results never dispatch these commands."""
 import json
 
-COMMANDS = {'/fact','/plan','/plan-status','/records','/record-history','/record-restore','/record-archive'}
+from app.plan_lookup import show
+
+COMMANDS = {'/fact','/plan','/plan-status','/plan-show','/records','/record-history','/record-restore','/record-archive'}
 
 
 def run_record_command(gate, scope, user, private, *, input_fn=None, output=print):
@@ -13,6 +15,9 @@ def run_record_command(gate, scope, user, private, *, input_fn=None, output=prin
     parts = user.split()
     cmd = parts[0].lower()
     try:
+        if cmd == '/plan-show':
+            output(show(gate, scope, parts[1]) if len(parts) == 2 else 'Формат: /plan-show КЛЮЧ')
+            return
         if cmd == '/records' and len(parts)==1:
             output(json.dumps(gate.records(scope),ensure_ascii=False,indent=2))
             return
