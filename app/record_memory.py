@@ -209,24 +209,34 @@ class RecordGate:
                 selected.append(self._public(row))
         return selected
 
-    def context(self,scope,query):
-        # Small, deterministic lexical retrieval. No embeddings or semantic inference.
+    def candidates(self, scope):
+        # Apply inheritance before filtering archives so a local tombstone masks general.
+        return [r for r in self.records(scope) if not r['archived']]
+
+    @staticmethod
+    def lexical_scores(rows, query):
         def words(text):
-            return set(re.findall(r'[^\W_]+',text.casefold()))
+            return set(re.findall(r'[^\W_]+', text.casefold()))
         q = words(query)
-        ranked = []
-        for r in self.records(scope):
-            if r['archived']:
-                continue
+        scores = []
+        for r in rows:
             keys = words(r['record_key'])
-            overlap = q & {w for w in words(r['value']) if len(w)>=4}
-            score = 4*len(q & keys) + len(overlap)
-            if score:
-                ranked.append((score,r))
-        ranked.sort(key=lambda pair:(-pair[0],pair[1]['kind'],pair[1]['record_key']))
+            overlap = q & {w for w in words(r['value']) if len(w) >= 4}
+            scores.append(4 * len(q & keys) + len(overlap))
+        return scores
+
+    def context(self, scope, query):
+        rows = self.candidates(scope)
+        scores = self.lexical_scores(rows, query)
+        # candidates() is already ordered by kind and key. Stable sort preserves ties.
+        ranked = sorted(zip(scores, rows), key=lambda pair: -pair[0])
+        return self.pack([r for score, r in ranked if score])
+
+    @staticmethod
+    def pack(ranked):
         result = []
         today = date.today()
-        for _,r in ranked[:MAX_RECORDS]:
+        for r in ranked[:MAX_RECORDS]:
             data = {k:r[k] for k in ('kind','record_key','scope','value','due','status','version','created_at')}
             if r['kind']=='plan':
                 data['overdue'] = bool(r['status']=='planned' and r['due'] and date.fromisoformat(r['due']) < today)

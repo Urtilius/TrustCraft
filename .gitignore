@@ -19,6 +19,9 @@
 !/app/web_search.py
 !/app/record_memory.py
 !/app/record_commands.py
+!/app/record_retrieval.py
+!/app/record_intent.py
+!/app/plan_lookup.py
 !/tests/
 /tests/*
 !/tests/test_mrg_core.py
@@ -27,11 +30,16 @@
 !/tests/test_web_search_v04.py
 !/tests/test_hybrid_search_v04.py
 !/tests/test_record_memory_v05.py
+!/tests/test_record_retrieval_v06.py
+!/tests/test_record_intent_v06.py
+!/tests/test_plan_lookup_v06.py
 !/benchmark/
 /benchmark/*
 !/benchmark/compare.py
 !/benchmark/compare_v2.py
 !/benchmark/test_compare_v2.py
+!/benchmark/recall_v06.py
+!/benchmark/intent_v06.py
 !/docs/
 /docs/*
 !/docs/architecture.md
@@ -39,6 +47,8 @@
 !/docs/benchmark.md
 !/docs/web_search.md
 !/docs/record_memory.md
+!/docs/retrieval.md
+!/docs/memory_experiment.md
 !/.github/
 /.github/*
 !/.github/workflows/
