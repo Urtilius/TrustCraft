@@ -2,6 +2,7 @@
 import json
 
 from app.plan_lookup import show
+from app.dialog import preview
 
 COMMANDS = {'/fact','/plan','/plan-status','/plan-show','/records','/record-history','/record-restore','/record-archive'}
 
@@ -36,12 +37,13 @@ def run_record_command(gate, scope, user, private, *, input_fn=None, output=prin
             token, report = gate.propose(parts[1],parts[2],scope,operation='restore',version=int(parts[3]))
         else:
             raise ValueError('Неверный формат команды. /help')
-        output('MRG: предварительная проверка факта/плана:')
-        output(json.dumps(report,ensure_ascii=False,indent=2))
+        kind = 'План' if report['kind']=='plan' else 'Факт'
+        preview(f"{kind} «{report['key']}»", scope, report['candidate'], report, output)
         try:
             choice = input_fn('Для применения изменения напишите ДА (иначе отказ): ').strip()
         except (EOFError,KeyboardInterrupt):
             choice = ''
-        output('MRG: '+json.dumps(gate.decide(token,choice=='ДА'),ensure_ascii=False))
+        result = gate.decide(token,choice=='ДА')
+        output({'approved':'Сохранено.', 'rejected':'Отменено.', 'duplicate':'Без изменений.'}[result['status']])
     except ValueError as exc:
         output('MRG: изменение не применено: '+str(exc))

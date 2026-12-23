@@ -1,4 +1,4 @@
-"""Read-only, single-plan questions. Never infer completion from a due date."""
+"""Read-only questions about one plan or a previous mention. Never infer completion from a due date."""
 import re
 
 from app.record_memory import KEY
@@ -26,14 +26,54 @@ def status_subject(text):
     return None
 
 
-def matching_plan(rows, subject):
-    """Match one effective plan, declining collisions even with literal keys."""
+_MENTION = re.compile(
+    r'(?:(?:рассказывал|говорил|писал|упоминал)а? ли я|я (?:уже )?(?:рассказывал|говорил|писал|упоминал)а?)'
+    r'(?: тебе| вам)?(?: раньше| уже)? (?:о |об |про )?(?:моей |своей |мою |свою )?' + _SUBJECT
+)
+
+
+def mention_subject(text):
+    question = ' '.join(text.casefold().split())
+    if not (' ли я ' in question or question.endswith('?')):
+        return None
+    match = _MENTION.fullmatch(question.rstrip('?.!'))
+    return match[1] if match else None
+
+
+def subject_keys(subject):
     keys = {subject}
     if re.fullmatch(r'[а-яё]{4,}(?:ой|ую|ей|юю)', subject):
         stem, ending = subject[:-2], subject[-2:]
         keys.add(stem + ('ая' if ending in ('ой', 'ую') else 'яя'))
-    matches = [r for r in rows if r['kind'] == 'plan' and r['record_key'] in keys]
+    return keys
+
+
+def matching_record(rows, subject, *, plans_only=False):
+    """Decline collisions between alternate forms, facts and plans."""
+    keys = subject_keys(subject)
+    matches = [r for r in rows if r['record_key'] in keys and (not plans_only or r['kind'] == 'plan')]
     return matches[0] if len(matches) == 1 else None
+
+
+def mention_reply(subject, history, records):
+    """Only a previous user message can establish that the user mentioned a topic."""
+    keys = subject_keys(subject)
+    previous = any(keys & subject_keys(word)
+                   for m in history if m['role'] == 'user'
+                   for word in re.findall(r'[\w-]+', m['content'].casefold()))
+    if previous:
+        evidence = 'Да, вы упоминали эту тему в недавних сообщениях этого чата.'
+    elif not history:
+        evidence = 'В этом чате пока нет предыдущих сообщений.'
+    else:
+        evidence = 'По недавним сообщениям этого чата не удалось подтвердить упоминание.'
+    if records:
+        row = records[0]
+        if row['kind'] == 'plan':
+            evidence += ' В памяти есть план «' + row['record_key'] + '» — «' + row['value'] + '».'
+        else:
+            evidence += ' В памяти есть факт «' + row['record_key'] + '» — «' + row['value'] + '».'
+    return evidence + ' Другие чаты я не проверял.'
 
 
 def describe(plan):

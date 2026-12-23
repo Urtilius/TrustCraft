@@ -4,7 +4,7 @@ import math
 from http.client import HTTPConnection, HTTPException
 
 from app.record_intent import classify
-from app.plan_lookup import matching_plan, status_subject
+from app.plan_lookup import matching_record, mention_subject, status_subject
 
 MODEL = 'bge-m3:latest'
 THRESHOLD = 0.55
@@ -59,6 +59,7 @@ class RecordRetrieval:
         self.confirm = confirm
         self.gate = gate
         self.notify = notify
+        self.decision = ''
         self.configure('lexical')
 
     def configure(self, mode):
@@ -91,6 +92,7 @@ class RecordRetrieval:
 
     def _allow(self, query, preview):
         code = classify(query)
+        self.decision = {'P':'P — личный вопрос', 'G':'G — общий вопрос'}.get(code, 'нет решения модели')
         if code == 'P':
             if preview:
                 self.notify('P — для ответа нужны личные сведения.')
@@ -100,13 +102,16 @@ class RecordRetrieval:
                 self.notify('G — общий вопрос. Подбор записей пропущен.')
             return False
         if code == 'U':
-            return self.confirm is not None and self.confirm() is True
+            allowed = self.confirm is not None and self.confirm() is True
+            self.decision = 'U — ' + ('подбор разрешён' if allowed else 'нет согласия')
+            return allowed
         self.notify('Нет корректного решения Qwen. Факты и планы пропущены.')
         return False
 
     def context(self, scope, query, *, preview=False):
         self.reasons = {}
         self.best = None
+        self.decision = 'без классификатора'
         guarded = self.mode == 'guarded'
         if not query.strip() or (guarded and not self._allow(query, preview)):
             return []
@@ -114,19 +119,23 @@ class RecordRetrieval:
         if not rows:
             self.clear()
             return []
-        # Structured status questions share the same permission gate as chat.
+        # Status and mention lookups both respect the permission gate above.
         # Ambiguity must not trigger a semantic guess about a different plan.
-        subject = status_subject(query)
+        status = status_subject(query)
+        subject = status or mention_subject(query)
         if subject is not None:
             if guarded and len(rows) > MAX_ROWS:
                 self.notify(f'Больше {MAX_ROWS} записей. Подбор в guarded пропущен.')
                 return []
-            plan = matching_plan(rows, subject)
-            if plan is None:
+            row = matching_record(rows, subject, plans_only=status is not None)
+            if row is None:
+                self.decision += ' · нет однозначного совпадения по ключу'
                 return []
-            match = 'точный ключ' if subject == plan['record_key'] else 'форма ключа'
-            self.reasons[identity(plan)] = f"{match}, статус = {plan['status']}"
-            return self.gate.pack([plan])
+            reason = 'точный ключ' if subject == row['record_key'] else 'форма ключа'
+            if status:
+                reason += f", статус = {row['status']}"
+            self.reasons[identity(row)] = reason
+            return self.gate.pack([row])
         sem = None
         if guarded or self.mode == 'hybrid':
             if len(rows) > MAX_ROWS:
@@ -170,7 +179,10 @@ class RecordRetrieval:
         if guarded:
             order = order[:1]
         result = self.gate.pack([rows[i] for i in order])
+        included = {identity(r) for r in result}
         for i in order:
+            if identity(rows[i]) not in included:
+                continue
             reason = f'по словам = {lexical[i]}'
             if sem is not None:
                 reason += f', cos = {sem[i]:.3f}'

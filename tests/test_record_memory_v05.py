@@ -196,7 +196,7 @@ class RecordTests(unittest.TestCase):
         self.assertEqual(self.gate.records('general')[0]['value'],'Berlin')
 
     def test_cli_round_trip_no_model_write_and_no_command_history(self):
-        with patch.object(cli,'DB',self.db),patch.object(cli,'chat',return_value='/fact city Paris') as model,patch.object(cli,'maybe_suggest_preferences'),patch('sys.argv',['chat.py']),patch('builtins.input',side_effect=['/fact city Berlin','ДА','city?','/exit']),redirect_stdout(io.StringIO()):
+        with patch.object(cli,'DB',self.db),patch.object(cli,'chat',return_value='/fact city Paris') as model,patch.object(cli,'maybe_suggest_preferences'),patch('sys.argv',['chat.py']),patch('builtins.input',side_effect=['/retrieval lexical','/fact city Berlin','ДА','city?','/exit']),redirect_stdout(io.StringIO()):
             cli.main()
         self.assertEqual(self.gate.records('general')[0]['value'],'Berlin')
         self.assertIn('Berlin',json.dumps(model.call_args.args[0]))
