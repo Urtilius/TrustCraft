@@ -22,6 +22,7 @@
 !/app/record_retrieval.py
 !/app/record_intent.py
 !/app/plan_lookup.py
+!/app/dialog.py
 !/tests/
 /tests/*
 !/tests/test_mrg_core.py
@@ -33,6 +34,7 @@
 !/tests/test_record_retrieval_v06.py
 !/tests/test_record_intent_v06.py
 !/tests/test_plan_lookup_v06.py
+!/tests/test_dialog_v07.py
 !/benchmark/
 /benchmark/*
 !/benchmark/compare.py

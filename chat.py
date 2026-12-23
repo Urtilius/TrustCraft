@@ -1,4 +1,4 @@
-"""TrustCraft v0.6: local chat, MRG records and approved web search."""
+"""TrustCraft v0.7.1: local chat, MRG records and approved web search."""
 from __future__ import annotations
 import argparse
 import json
@@ -9,8 +9,9 @@ from app.ollama_client import chat,MODEL
 from app.memory_suggester import suggest
 from app.web_search import DDGSSearch, run_search
 from app.record_memory import RecordGate
-from app.plan_lookup import status_reply
+from app.plan_lookup import mention_reply, mention_subject, status_reply
 from app.record_retrieval import RecordRetrieval
+from app.dialog import ALIASES, SCOPES, STYLE, explanation, preview, shortcut, show_memory
 from app.record_commands import COMMANDS, run_record_command
 
 ROOT=Path(__file__).resolve().parent
@@ -76,17 +77,21 @@ def remember(gate,scope,words,private):
         print('Формат: /remember <ключ> <значение>. Например: /remember response_length detailed')
         return
     key,value=words[1],words[2]
+    propose_style(gate, scope, key, value)
+
+
+def propose_style(gate, scope, key, value):
     try:
-        pid,report=gate.propose(key,value,scope)
+        pid, report = gate.propose(key, value, scope)
+        preview(STYLE[key], scope, value, report)
+        try:
+            choice = input('Сохранить? Введите ДА для согласия: ').strip()
+        except (KeyboardInterrupt, EOFError):
+            choice = ''
+        result = gate.decide(pid, approve=choice == 'ДА')
+        print('Сохранено.' if result['status'] == 'approved' else 'Отменено.')
     except ValueError as exc:
-        print('Отклонено:',exc)
-        return
-    print('MRG-проверка:')
-    print(json.dumps(report,ensure_ascii=False,indent=2))
-    print('Изменение будет внесено только после подтверждения.')
-    choice=input('Подтвердить это воспоминание? Напишите ДА: ').strip()
-    outcome=gate.decide(pid,approve=choice=='ДА')
-    print('Результат:',outcome['status'])
+        print('Изменение не применено:', exc)
 
 
 def maybe_suggest_preferences(gate, conversation, scope, text):
@@ -101,32 +106,31 @@ def maybe_suggest_preferences(gate, conversation, scope, text):
     for key,value in candidates:
         if gate.resolve(key,scope)==value:
             continue
-        try:
-            proposal_id,report=gate.propose(key,value,scope)
-        except ValueError as exc:
-            print('MRG отклонил предложение:',exc)
-            continue
-        print(f'\nMRG предлагает предпочтение: {key}={value}, контекст={scope}')
-        print(json.dumps(report,ensure_ascii=False,indent=2))
-        print('Сохранение в долгосрочной памяти — только по вашему подтверждению.')
-        try:
-            choice=input('Напишите ДА для сохранения (иначе отказ): ').strip()
-        except (KeyboardInterrupt,EOFError):
-            choice=''
-        try:
-            outcome=gate.decide(proposal_id,approve=(choice=='ДА'))
-            print('MRG:',outcome['status'])
-        except ValueError as exc:
-            print('MRG: изменение не применено:',exc)
+        propose_style(gate, scope, key, value)
 
 
-def print_help():
+def print_help(extended=False):
+    if not extended:
+        print('''  /memory          мои настройки, факты и планы
+  /new             начать заново в текущей области
+  /private         приватный диалог, возврат через /normal
+  /search запрос   поиск с подтверждением
+  /why             что использовано для последнего ответа
+  /help all        все команды, включая /scope и /exit
+
+Область можно выбрать словами «Общий чат», «Личный чат», «Работа и учёба».
+Примеры сохранения в обычном режиме
+  Запомни: напиток — зелёный чай
+  Запомни план доклад на 2027-01-20: подготовить слайды
+Изменение памяти требует ДА. Введите /exit для выхода.''')
+        return
     print('''Команды:
-  /help                        справка
+  /help                        краткая справка, /help all — полная
+  /why                         сведения о последнем ответе
   /scope                       текущий контекст
   /scope general               выбрать контекст (general, personal, work,
                                study:programming, study:other)
-  /memory                      подтверждённые долговременные правила
+  /memory                      настройки и доступные записи, /memory all — все правила
   /remember КЛЮЧ ЗНАЧЕНИЕ     вручную предложить правило в текущем контексте
                                ключи: response_length, response_language, answer_format
   /fact KEY ТЕКСТ              предложить факт (текущий контекст)
@@ -171,27 +175,39 @@ def main():
     record_gate=RecordGate(gate)
     retrieval=RecordRetrieval(record_gate,confirm=confirm_lookup)
     conversation=Conversation(store,private=args.private)
-    scope='general'
+    retrieval.configure('guarded')
+    last_why = None
     search_client=DDGSSearch()
-    print('TrustCraft v0.6 (local memory search) |',MODEL)
+    print('TrustCraft v0.7.1 |',MODEL)
     print('Режим:', 'ПРИВАТНЫЙ: RAM' if conversation.private else 'ОБЫЧНЫЙ: SQLite')
-    print('Веб-поиск: /search с подтверждением. Windows-команды и инструменты модели отключены. /help — команды.')
+    print(('Подбор записей отключён.' if args.private else 'Подбор памяти — guarded.') + ' /help — команды, /exit — выход.')
     while True:
         try:
-            user=input('\nВы> ').strip()
+            scope = conversation.scope
+            label = SCOPES[scope] + (' · приватно' if conversation.private else '')
+            user=input(f'\n[{label}] Вы> ').strip()
         except (EOFError,KeyboardInterrupt):
             print('\nЗавершение.')
             return
         if not user:
             continue
+        quick_scope = {'общий чат':'general', 'личный чат':'personal',
+                       'рабочий чат':'work', 'работа и учёба':'work'}.get(user.casefold())
+        if quick_scope:
+            user = '/scope ' + quick_scope
+        elif not conversation.private and len(user) <= 6000:
+            user = shortcut(user) or user
         if user.startswith('/'):
             parts=user.split()
             cmd=parts[0].lower()
             if cmd in ('/exit','/quit'):
                 return
             if cmd=='/help':
-                print_help()
+                print_help(parts[1:] == ['all'])
+            elif cmd == '/why':
+                print(last_why or 'В этом диалоге пока нет ответа для объяснения.')
             elif cmd in ('/search', '/search-wiki', '/search-science'):
+                last_why = None
                 query=user[len(parts[0]):].strip()
                 run_search(query, private=conversation.private, client=search_client, answer_fn=chat,
                            backend={'/search':'yahoo', '/search-wiki':'wikipedia', '/search-science':'arxiv'}[cmd])
@@ -199,48 +215,76 @@ def main():
                 retrieval.command(scope,user,conversation.private)
             elif cmd in COMMANDS:
                 run_record_command(record_gate,scope,user,conversation.private)
+                if cmd == '/plan-show':
+                    last_why = 'Прямой просмотр плана по ключу без генерации.' if not conversation.private else None
                 if cmd not in ('/records','/record-history','/plan-show'):
                     retrieval.clear()
             elif cmd=='/scope':
-                if len(parts)==1:
-                    print('Контекст:',scope)
-                elif len(parts)==2 and parts[1] in ALLOWED_SCOPES:
+                arg = ' '.join(parts[1:]).casefold()
+                target = ALIASES.get(arg, 'work' if arg == 'работа и учёба' else arg)
+                if not arg or target == scope:
+                    print('Текущий контекст:', SCOPES[scope], '· /scope общий | личный | работа')
+                elif target in ALLOWED_SCOPES:
+                    if conversation.private and conversation.history(limit=1):
+                        try:
+                            if input('Переход очистит приватную переписку. Введите ДА для перехода: ').strip() != 'ДА':
+                                continue
+                        except (EOFError, KeyboardInterrupt):
+                            continue
+                    conversation = Conversation(store, private=conversation.private, scope=target)
                     retrieval.clear()
-                    scope=parts[1]
-                    print('Контекст:',scope)
+                    last_why = None
+                    print('Новый диалог ·', SCOPES[target], '· без прежней переписки.')
                 else:
-                    print('Доступно:',', '.join(sorted(ALLOWED_SCOPES)))
+                    print('Доступно: общий, личный, работа. Другие варианты — /help all.')
             elif cmd=='/memory':
-                print(json.dumps(gate.active(),ensure_ascii=False,indent=2))
+                if parts[1:] == ['all'] and not conversation.private:
+                    print(json.dumps(gate.active(),ensure_ascii=False,indent=2))
+                else:
+                    show_memory(gate, record_gate, scope, conversation.private)
             elif cmd=='/remember':
                 remember(gate,scope,parts,conversation.private)
             elif cmd=='/new':
-                conversation=Conversation(store,private=conversation.private)
+                last_why = None
+                conversation=Conversation(store,private=conversation.private,scope=scope)
                 print('Новая сессия. История предыдущей сессии не включена в этот чат.')
             elif cmd=='/private':
                 if retrieval.mode == 'guarded':
                     retrieval.clear()
                 else:
                     retrieval.configure('lexical')
-                conversation=Conversation(store,private=True)
+                last_why = None
+                conversation=Conversation(store,private=True,scope=scope)
                 print('Приватный чат в RAM. История этой сессии не записывается в SQLite.')
             elif cmd=='/normal':
-                conversation=Conversation(store,private=False)
+                last_why = None
+                conversation=Conversation(store,private=False,scope=scope)
                 print('Новый обычный чат. Сообщения записываются в SQLite.')
             elif cmd=='/sessions':
                 if conversation.private:
                     print('Приватный режим: просмотр сохранённых бесед отключён.')
                 else:
                     for s in store.sessions()[:20]:
-                        print(f"{s['id']}  сообщений: {s['message_count']}  обновлено: {s['updated_at']}")
+                        print(f"{s['id']}  {SCOPES.get(s['scope'], 'без области')}  сообщений: {s['message_count']}  обновлено: {s['updated_at']}")
             elif cmd=='/resume':
                 if conversation.private:
                     print('Приватный режим: восстановление отключено.')
                 elif len(parts)!=2 or not store.has_session(parts[1]):
                     print('Укажите корректный ID из /sessions')
                 else:
-                    conversation=Conversation(store,sid=parts[1])
-                    print('Восстановлена сессия:',conversation.id)
+                    sid = parts[1]
+                    if store.session_scope(sid) is None:
+                        print('Старая сессия может содержать сообщения из разных областей.')
+                        try:
+                            if input(f'Привязать её к области «{SCOPES[scope]}» и открыть? Введите ДА: ').strip() != 'ДА':
+                                continue
+                        except (EOFError, KeyboardInterrupt):
+                            continue
+                        store.label_legacy(sid, scope)
+                    conversation=Conversation(store,sid=sid)
+                    last_why = None
+                    retrieval.clear()
+                    print('Восстановлена сессия:',conversation.id, SCOPES[conversation.scope])
                     for m in conversation.history(limit=6):
                         print(('Вы' if m['role']=='user' else 'Агент')+'>',m['content'][:200])
             elif cmd=='/delete-session':
@@ -252,7 +296,8 @@ def main():
                     target=parts[1]
                     print('Удалена:',store.delete_session(target))
                     if conversation.id==target:
-                        conversation=Conversation(store)
+                        last_why = None
+                        conversation=Conversation(store,scope=scope)
                 else:
                     print('Отменено.')
             else:
@@ -262,19 +307,28 @@ def main():
             print('Сообщение слишком длинное (макс. 6000 символов).')
             continue
         try:
-            answer=status_reply(retrieval,scope,user,conversation.private)
-            local_status=answer is not None
-            if not local_status:
+            last_why = None
+            messages = []
+            subject = mention_subject(user)
+            if subject is not None:
+                messages = conversation.history(limit=12)
+                records = [] if conversation.private else retrieval.context(scope, user)
+                answer = mention_reply(subject, messages, records)
+            else:
+                answer = status_reply(retrieval, scope, user, conversation.private)
+            local_answer = answer is not None
+            if not local_answer:
                 messages=build_messages(gate,conversation,scope,user,retrieval)
                 answer=chat(messages)
         except (RuntimeError,ValueError) as exc:
             print('ОШИБКА:',exc)
             print('Неудачный запрос не записан в историю.')
             continue
+        last_why = explanation(retrieval, conversation, local_answer, messages)
         conversation.append('user',user)
         conversation.append('assistant',answer)
         print('\nTrustCraft>',answer)
-        if not local_status:
+        if not local_answer:
             maybe_suggest_preferences(gate,conversation,scope,user)
 
 if __name__=='__main__':

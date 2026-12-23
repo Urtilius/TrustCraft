@@ -47,11 +47,27 @@ class ChatStore:
                 ON chat_messages(session_id,id);
             ''')
 
-    def create_session(self):
+            # Older sessions may have mixed scopes. Never infer one from their text.
+            con.execute('BEGIN IMMEDIATE')
+            if 'scope' not in {r['name'] for r in con.execute('PRAGMA table_info(chat_sessions)')}:
+                con.execute('ALTER TABLE chat_sessions ADD COLUMN scope TEXT')
+
+    def session_scope(self, sid):
+        with self._connect() as con:
+            row = con.execute('SELECT scope FROM chat_sessions WHERE id=?', (sid,)).fetchone()
+            if row is None:
+                raise ValueError('Сессия не найдена')
+            return row['scope']
+
+    def label_legacy(self, sid, scope):
+        with self._connect() as con:
+            con.execute('UPDATE chat_sessions SET scope=? WHERE id=? AND scope IS NULL', (scope, sid))
+
+    def create_session(self, scope='general'):
         sid = uuid4().hex
         stamp = now()
         with self._connect() as con:
-            con.execute('INSERT INTO chat_sessions(id,created_at,updated_at) VALUES(?,?,?)', (sid,stamp,stamp))
+            con.execute('INSERT INTO chat_sessions(id,created_at,updated_at,scope) VALUES(?,?,?,?)', (sid,stamp,stamp,scope))
         return sid
 
     def append(self, sid, role, content):
@@ -75,7 +91,7 @@ class ChatStore:
 
     def sessions(self):
         with self._connect() as con:
-            rows=con.execute('SELECT s.id,s.created_at,s.updated_at,COUNT(m.id) AS message_count FROM chat_sessions s LEFT JOIN chat_messages m ON m.session_id=s.id GROUP BY s.id ORDER BY s.updated_at DESC,s.id DESC').fetchall()
+            rows=con.execute('SELECT s.id,s.scope,s.created_at,s.updated_at,COUNT(m.id) AS message_count FROM chat_sessions s LEFT JOIN chat_messages m ON m.session_id=s.id GROUP BY s.id ORDER BY s.updated_at DESC,s.id DESC').fetchall()
         return [dict(r) for r in rows]
 
     def has_session(self,sid):
@@ -89,7 +105,8 @@ class ChatStore:
 
 class Conversation:
     """Session state. No persistence on private path, including assistant answers."""
-    def __init__(self,store,private=False,sid=None):
+    def __init__(self,store,private=False,sid=None,scope='general'):
+        self.scope=scope
         self.store=store
         self.private=private
         if private:
@@ -98,9 +115,11 @@ class Conversation:
             self.id=None
             self._private_history=[]
         else:
-            self.id=sid if sid is not None else store.create_session()
-            if not store.has_session(self.id):
-                raise ValueError('Сессия не найдена')
+            self.id=sid if sid is not None else store.create_session(scope)
+            if sid is not None:
+                self.scope=store.session_scope(sid)
+                if self.scope is None:
+                    raise ValueError('У этой сессии нет области.')
             self._private_history=None
 
     def history(self,limit=None):
