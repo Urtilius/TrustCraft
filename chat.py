@@ -1,4 +1,4 @@
-"""TrustCraft v0.8.4: local chat, MRG records and approved web search."""
+"""TrustCraft v0.8.5: local chat, MRG records and approved web search."""
 from __future__ import annotations
 import argparse
 import json
@@ -191,6 +191,7 @@ def offer_style(gate, scope, text):
         return
     if not direct:
         print('Qwen предлагает настройки стиля. Проверьте каждую перед сохранением.')
+        print('Если это разовая задача, отклоните настройки и повторите запрос со слов «В этот раз …».')
     for key, value in candidates:
         if gate.resolve(key, scope) == value:
             print(STYLE[key] + ' — уже действует в текущей области.')
@@ -274,7 +275,7 @@ def main():
     retrieval.configure('guarded')
     last_why = None
     search_client=DDGSSearch()
-    print('TrustCraft v0.8.4 |',MODEL)
+    print('TrustCraft v0.8.5 |',MODEL)
     print('Режим:', 'ПРИВАТНЫЙ: RAM' if conversation.private else 'ОБЫЧНЫЙ: SQLite')
     print(('Подбор записей отключён.' if args.private else 'Подбор памяти — guarded.') + ' /help — команды, /exit — выход.')
     while True:

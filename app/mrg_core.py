@@ -147,6 +147,8 @@ class MemoryGate:
         return proposal_id, report
 
     def decide(self, proposal_id: int, approve: bool) -> dict[str, Any]:
+        if type(approve) is not bool:
+            raise TypeError("Решение MRG должно быть True или False")
         with self._connect() as con:
             con.execute("BEGIN IMMEDIATE")
             p = con.execute("SELECT * FROM proposals WHERE id=?", (proposal_id,)).fetchone()

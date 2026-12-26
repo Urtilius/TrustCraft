@@ -236,6 +236,36 @@ class PersonalizationTests(unittest.TestCase):
         self.assertIn('Смысловой разбор через Qwen', stream.getvalue())
         self.assertFalse(any(s['message_count'] for s in ChatStore(self.db).sessions()))
 
+    def test_one_turn_retry_after_unwanted_style_proposal(self):
+        text = 'Мне нужен деловой ответ на письмо заказчика'
+        retry = 'В этот раз ' + text
+        raw = json.dumps({'preferences': [
+            {'key': 'tone', 'value': 'professional', 'evidence': 'деловой'}]})
+        with (patch.object(chat, 'DB', self.db), patch('sys.argv', ['chat.py']),
+              patch('builtins.input', side_effect=[text, 'нет', retry, '/exit']),
+              patch('app.memory_suggester.chat', return_value=raw) as classifier,
+              patch('app.record_retrieval.classify', return_value='G'),
+              patch('chat.chat', return_value='Ответ') as answer,
+              redirect_stdout(io.StringIO()) as stream):
+            chat.main()
+        classifier.assert_called_once()
+        answer.assert_called_once()
+        self.assertIn('В этот раз', stream.getvalue())
+        self.assertEqual(answer.call_args.args[0][-1]['content'], retry)
+        self.assertIsNone(self.gate.resolve('tone'))
+
+    def test_ollama_disconnect_keeps_chat_open(self):
+        from http.client import RemoteDisconnected, IncompleteRead
+        for error in (RemoteDisconnected(), IncompleteRead(b'')):
+            with (self.subTest(error=type(error).__name__),
+                  patch.object(chat, 'DB', self.db), patch('sys.argv', ['chat.py', '--private']),
+                  patch('builtins.input', side_effect=['Привет', '/why', '/exit']),
+                  patch('app.ollama_client.urlopen', side_effect=error),
+                  redirect_stdout(io.StringIO()) as stream):
+                chat.main()
+            self.assertIn('Неудачный запрос не записан', stream.getvalue())
+            self.assertIn('пока нет ответа', stream.getvalue())
+
     def test_semantic_failure_still_answers_question(self):
         for result in ('{"preferences":[]}', 'bad', RuntimeError('empty')):
             with (patch.object(chat, 'DB', self.db), patch('sys.argv', ['chat.py']),

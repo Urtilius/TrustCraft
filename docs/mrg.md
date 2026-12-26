@@ -4,7 +4,9 @@ MRG — механизм предварительного анализа изм�
 
 ## Модель данных
 
-Активная память — отображение `(key, scope) -> value`. Допустимые ключи: `response_length` (`short`, `detailed`), `response_language` (`ru`, `en`), `answer_format` (`plain`, `bullets`). Контексты: `general`, `personal`, `work`, `study:programming`, `study:other`.
+Активная память — отображение `(key, scope) -> value`. Допустимые ключи: `response_length` (`short`, `detailed`), `response_language` (`ru`, `en`), `answer_format` (`plain`, `bullets`),
+`address` (`informal`, `formal`), `tone` (`friendly`, `professional`),
+`explanation_level` (`beginner`, `advanced`), `examples` (`on`, `off`). Контексты: `general`, `personal`, `work`, `study:programming`, `study:other`.
 
 Для пары `(key, scope)` используется точное правило, а при его отсутствии — значение в `general`; если оба отсутствуют, результат `None`. Промежуточного наследования между учебными контекстами нет.
 
