@@ -5,9 +5,14 @@ SCOPES = {'general': 'Общий', 'personal': 'Личный', 'work': 'Рабо
           'study:programming': 'Программирование', 'study:other': 'Другая учёба'}
 ALIASES = {'общий': 'general', 'личный': 'personal', 'работа': 'work',
            'учёба': 'work', 'учеба': 'work', 'деловой': 'work'}
-STYLE = {'response_length': 'Длина', 'answer_format': 'Формат', 'response_language': 'Язык'}
+STYLE = {'response_length': 'Длина', 'answer_format': 'Формат', 'response_language': 'Язык',
+         'address': 'Обращение', 'tone': 'Тон', 'explanation_level': 'Объяснения',
+         'examples': 'Примеры'}
 LABELS = {'short': 'кратко', 'detailed': 'подробно', 'plain': 'абзацы',
           'bullets': 'список', 'ru': 'русский', 'en': 'английский',
+          'informal': 'на ты', 'formal': 'на вы', 'friendly': 'дружелюбно',
+          'professional': 'по-деловому', 'beginner': 'с основ', 'advanced': 'для специалиста',
+          'on': 'добавлять', 'off': 'только по просьбе',
           'planned': 'в планах', 'done': 'выполнено', 'cancelled': 'отменено'}
 KEY = r'[a-zа-яё][a-zа-яё0-9_-]{0,47}'
 
@@ -65,8 +70,9 @@ def preview(key, scope, value, report, output=None):
 def show_memory(gate, records, scope, private):
     print('Память ·', SCOPES[scope])
     shown = False
+    settings = gate.settings(scope)
     for key, name in STYLE.items():
-        value = gate.resolve(key, scope)
+        value = settings.get(key)
         if value is not None:
             print(f'  {name} — {describe(value)}')
             shown = True

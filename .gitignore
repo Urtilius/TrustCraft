@@ -35,8 +35,12 @@
 !/tests/test_record_intent_v06.py
 !/tests/test_plan_lookup_v06.py
 !/tests/test_dialog_v07.py
+!/tests/test_personalization_v08.py
+!/tests/test_reply_style.py
 !/benchmark/
 /benchmark/*
+!/benchmark/style_v08.py
+!/benchmark/reply_style.py
 !/benchmark/compare.py
 !/benchmark/compare_v2.py
 !/benchmark/test_compare_v2.py
@@ -44,6 +48,7 @@
 !/benchmark/intent_v06.py
 !/docs/
 /docs/*
+!/docs/style_results.md
 !/docs/architecture.md
 !/docs/mrg.md
 !/docs/benchmark.md

@@ -12,12 +12,16 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-ALLOWED_KEYS = {"response_length", "response_language", "answer_format"}
 ALLOWED_VALUES = {
     "response_length": {"short", "detailed"},
     "response_language": {"ru", "en"},
     "answer_format": {"plain", "bullets"},
+    "address": {"informal", "formal"},
+    "tone": {"friendly", "professional"},
+    "explanation_level": {"beginner", "advanced"},
+    "examples": {"on", "off"},
 }
+ALLOWED_KEYS = set(ALLOWED_VALUES)
 ALLOWED_SCOPES = {"general", "study:programming", "study:other", "work", "personal"}
 
 
@@ -184,6 +188,15 @@ class MemoryGate:
             raise ValueError("Недопустимый ключ или контекст")
         with self._connect() as con:
             return self._effective(self._active(con), key, scope)
+
+    def settings(self, scope: str) -> dict[str, str]:
+        """Resolve the whole style from one snapshot of active rules."""
+        if scope not in ALLOWED_SCOPES:
+            raise ValueError("Недопустимый контекст")
+        with self._connect() as con:
+            rules = self._active(con)
+        return {key: value for key in sorted(ALLOWED_KEYS)
+                if (value := self._effective(rules, key, scope)) is not None}
 
     def active(self) -> list[dict[str, Any]]:
         with self._connect() as con:
