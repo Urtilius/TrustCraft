@@ -1,6 +1,7 @@
 """Local-only Ollama /api/chat client; never runs model output."""
 import json
-from urllib.error import HTTPError, URLError
+from http.client import HTTPException
+from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 ENDPOINT='http://127.0.0.1:11434/api/chat'
@@ -30,7 +31,7 @@ def chat(messages,model=MODEL,timeout=180,*,max_tokens=700,response_schema=None)
         except Exception:
             detail=''
         raise RuntimeError(f'Ollama HTTP {e.code}: {detail}') from e
-    except (URLError,TimeoutError) as e:
+    except (OSError, HTTPException) as e:
         raise RuntimeError('Нет ответа от локального Ollama. Проверьте, что сервер запущен.') from e
     if not isinstance(result, dict) or not isinstance(result.get('message'), dict):
         raise RuntimeError('Ollama вернул неожиданный формат ответа')

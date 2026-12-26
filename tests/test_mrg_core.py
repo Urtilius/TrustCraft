@@ -17,6 +17,29 @@ class GateTests(unittest.TestCase):
         self.gate.decide(pid, True)
         return report
 
+    def test_only_boolean_decisions(self):
+        pid, _ = self.gate.propose("tone", "friendly")
+        for value in ("нет", "ДА", 1, 0, None):
+            with self.subTest(value=value), self.assertRaises(TypeError):
+                self.gate.decide(pid, value)
+        self.assertIsNone(self.gate.resolve("tone"))
+        self.assertEqual(self.gate.decide(pid, False)["status"], "rejected")
+
+    def test_demo_uses_fresh_temporary_database(self):
+        import io
+        from contextlib import redirect_stdout
+        from unittest.mock import patch
+        import demo_mrg
+
+        with (patch.object(demo_mrg, "run_demo", wraps=demo_mrg.run_demo) as run,
+              patch("builtins.input", side_effect=["ДА", "ДА", "нет", "нет"])):
+            for expected in ("detailed", "None"):
+                with redirect_stdout(io.StringIO()) as output:
+                    demo_mrg.main()
+                self.assertIn("study:programming: " + expected, output.getvalue())
+                self.assertFalse(run.call_args.args[0].db_path.parent.exists())
+        self.assertEqual(run.call_count, 2)
+
     def test_no_memory_without_approval(self):
         pid, _ = self.gate.propose("response_length", "short")
         self.assertIsNone(self.gate.resolve("response_length"))
