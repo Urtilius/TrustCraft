@@ -676,11 +676,8 @@ def main():
             ctypes.windll.shcore.SetProcessDpiAwareness(1)
         except (AttributeError, OSError):
             pass
-    path=ROOT/'data'/'demo.db'
-    if not path.is_file():
-        alert('Нет демонстрационной базы. Положите demo.db в папку data рядом с chat.py.\n'
-              'Личная база не открывалась.')
-        return
+    from app.demo_data import ensure_demo
+    path = ensure_demo(ROOT / 'data')
     while path:
         root=tk.Tk()
         window=Window(root,path)

@@ -23,6 +23,7 @@
 !/app/record_intent.py
 !/app/plan_lookup.py
 !/app/dialog.py
+!/app/demo_data.py
 !/tests/
 /tests/*
 !/tests/test_mrg_core.py
@@ -37,6 +38,7 @@
 !/tests/test_dialog_v07.py
 !/tests/test_personalization_v08.py
 !/tests/test_reply_style.py
+!/tests/test_demo_data.py
 !/benchmark/
 /benchmark/*
 !/benchmark/style_v08.py
